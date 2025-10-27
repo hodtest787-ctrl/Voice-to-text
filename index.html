@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Audio-to-Text Converter</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fc;
+        }
+        .container {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        /* Custom pulsing effect for recording */
+        @keyframes pulse-red {
+            0%, 100% { background-color: #ef4444; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            50% { background-color: #dc2626; box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+        }
+        .recording {
+            animation: pulse-red 1.5s infinite;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container p-4">
+    <div class="w-full max-w-2xl bg-white p-8 rounded-xl shadow-2xl border border-gray-100">
+
+        <h1 class="text-3xl font-extrabold text-gray-900 mb-2 text-center">
+            🎤 Voice to Text Transcriber
+        </h1>
+        <p class="text-center text-gray-500 mb-8">
+            Record your voice and convert the audio directly into text using the Gemini API.
+        </p>
+
+        <!-- Status Message Box -->
+        <div id="status-message" class="p-3 mb-6 rounded-lg text-sm font-medium transition-all duration-300 hidden" role="alert"></div>
+
+        <!-- Recording Controls -->
+        <div class="flex flex-col sm:flex-row space-y-4 sm:space-y-0 sm:space-x-4 mb-8 justify-center">
+            <button id="start-btn" onclick="startRecording()" 
+                class="flex-1 px-6 py-3 bg-indigo-600 text-white font-semibold rounded-xl shadow-lg hover:bg-indigo-700 transition duration-300 disabled:opacity-50 disabled:cursor-not-allowed">
+                <span class="inline-block mr-2 text-xl align-middle">▶️</span> Start Recording
+            </button>
+            <button id="stop-btn" onclick="stopRecording()" disabled
+                class="flex-1 px-6 py-3 bg-red-500 text-white font-semibold rounded-xl shadow-lg hover:bg-red-600 transition duration-300 disabled:opacity-50 disabled:cursor-not-allowed">
+                <span class="inline-block mr-2 text-xl align-middle">⏹️</span> Stop & Transcribe
+            </button>
+        </div>
+
+        <!-- Transcription Output Area -->
+        <div class="mt-8">
+            <h2 class="text-xl font-semibold text-gray-700 mb-3">Transcription Output</h2>
+            <div id="output-box" class="min-h-32 p-4 bg-gray-50 border border-gray-200 rounded-xl shadow-inner whitespace-pre-wrap text-gray-800">
+                The transcribed text will appear here.
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Configuration and State
+    const apiKey = "AIzaSyDj8wqusxkpECCoJzNrSqk6gfxxe-Nch5I" // API key provided by the user
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+    let mediaRecorder;
+    let audioChunks = [];
+    let audioBlob = null;
+    let isRecording = false;
+
+    // DOM Elements
+    const startBtn = document.getElementById('start-btn');
+    const stopBtn = document.getElementById('stop-btn');
+    const outputBox = document.getElementById('output-box');
+    const statusMessage = document.getElementById('status-message');
+
+    /**
+     * Helper function to display status and errors in the UI.
+     * @param {string} message The message to display.
+     * @param {string} type 'info', 'success', or 'error'.
+     */
+    function setStatus(message, type) {
+        statusMessage.textContent = message;
+        statusMessage.classList.remove('hidden', 'bg-red-100', 'text-red-800', 'bg-green-100', 'text-green-800', 'bg-blue-100', 'text-blue-800');
+
+        if (type === 'error') {
+            statusMessage.classList.add('bg-red-100', 'text-red-800');
+        } else if (type === 'success') {
+            statusMessage.classList.add('bg-green-100', 'text-green-800');
+        } else {
+            statusMessage.classList.add('bg-blue-100', 'text-blue-800');
+        }
+        statusMessage.classList.remove('hidden');
+    }
+
+    /**
+     * Converts a Blob object to a Base64 string for API transmission.
+     * @param {Blob} blob The audio data blob.
+     * @returns {Promise<string>} The Base64 string.
+     */
+    function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                // The result is a data URL (e.g., "data:audio/webm;base64,..."). 
+                // We only need the base64 part after the comma.
+                const base64String = reader.result.split(',')[1];
+                resolve(base64String);
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+        });
+    }
+
+    /**
+     * Initiates the microphone recording process.
+     */
+    async function startRecording() {
+        if (isRecording) return;
+        
+        try {
+            // Request access to the user's microphone
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            
+            // Set up MediaRecorder
+            // Using common webm format with opus codec
+            mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm; codecs=opus' });
+            audioChunks = [];
+            
+            mediaRecorder.ondataavailable = event => {
+                audioChunks.push(event.data);
+            };
+
+            mediaRecorder.onstart = () => {
+                isRecording = true;
+                startBtn.disabled = true;
+                stopBtn.disabled = false;
+                startBtn.classList.add('recording');
+                outputBox.textContent = 'Recording started... Speak clearly into your microphone.';
+                setStatus('Recording in progress...', 'info');
+            };
+
+            mediaRecorder.onstop = () => {
+                isRecording = false;
+                // Stop the microphone stream tracks
+                stream.getTracks().forEach(track => track.stop());
+                
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+                startBtn.classList.remove('recording');
+
+                // Create the final audio Blob
+                audioBlob = new Blob(audioChunks, { type: mediaRecorder.mimeType });
+                
+                outputBox.textContent = 'Recording complete. Converting audio to text...';
+                transcribeAudio(audioBlob);
+            };
+
+            mediaRecorder.start();
+
+        } catch (error) {
+            console.error('Error accessing microphone:', error);
+            setStatus(`Error: Could not access microphone. Details: ${error.name}`, 'error');
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+        }
+    }
+
+    /**
+     * Stops the recording process.
+     */
+    function stopRecording() {
+        if (!isRecording || mediaRecorder.state === 'inactive') return;
+        
+        // Stops recording, which triggers mediaRecorder.onstop
+        mediaRecorder.stop();
+        setStatus('Stopping recording and preparing for transcription...', 'info');
+    }
+
+    /**
+     * Sends the audio blob to the Gemini API for transcription.
+     * @param {Blob} blob The audio data blob.
+     */
+    async function transcribeAudio(blob) {
+        outputBox.textContent = 'Transcribing audio... This may take a moment.';
+        setStatus('Sending audio to Gemini...', 'info');
+
+        try {
+            const base64Audio = await blobToBase64(blob);
+            
+            // The prompt tells the model what to do with the audio data.
+            const userQuery = "Please transcribe the following audio recording verbatim and provide only the text of the transcription. Do not include any introductory or concluding remarks.";
+
+            const payload = {
+                contents: [{
+                    parts: [
+                        { text: userQuery },
+                        {
+                            inlineData: {
+                                // IMPORTANT: Use the actual mimeType used during recording
+                                mimeType: blob.type, 
+                                data: base64Audio
+                            }
+                        }
+                    ]
+                }],
+            };
+
+            // Use exponential backoff for robustness
+            const maxRetries = 5; // Increased attempts for transient server errors
+            let response = null;
+            
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    
+                    if (response.ok) break; // Success, stop looping
+                    
+                    // Check if this is a retriable error (5xx or 429) and we have attempts left
+                    const isRetriableError = response.status >= 500 || response.status === 429;
+                    
+                    if (isRetriableError && i < maxRetries - 1) {
+                        const delay = Math.pow(2, i) * 1000; // 1s, 2s, 4s, 8s...
+                        console.warn(`API call failed with status ${response.status}. Retrying in ${delay / 1000}s...`);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        // Loop continues to next iteration naturally
+                    } else {
+                        // Not retriable (400, 401, etc.) or out of retries. Exit loop to throw error.
+                        break;
+                    }
+
+                } catch (e) {
+                    // This catches network errors (connection refused, timeout, etc.)
+                    if (i < maxRetries - 1) {
+                        const delay = Math.pow(2, i) * 1000;
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    } else {
+                        throw e; // Re-throw on final failure
+                    }
+                }
+            }
+
+            if (!response || !response.ok) {
+                const errorBody = await response.text();
+                throw new Error(`API Request failed with status ${response.status}: ${errorBody}`);
+            }
+
+            const result = await response.json();
+            const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+
+            if (text) {
+                outputBox.textContent = text;
+                setStatus('Transcription complete!', 'success');
+            } else {
+                outputBox.textContent = 'The API did not return any text. Please try recording again.';
+                setStatus('Transcription failed: Empty response.', 'error');
+            }
+
+        } catch (error) {
+            console.error('Transcription error:', error);
+            outputBox.textContent = 'An error occurred during transcription.';
+            setStatus(`Transcription failed. Check console for details. Error: ${error.message.substring(0, 50)}...`, 'error');
+        }
+    }
+
+</script>
+
+</body>
+</html>
